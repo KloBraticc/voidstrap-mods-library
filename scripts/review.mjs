@@ -48,16 +48,26 @@ const STOPWORDS = {
   pl: ['nie', 'jest', 'sie', 'to', 'na', 'do', 'ze', 'w', 'oraz', 'jak', 'ale', 'dla', 'tylko', 'moze', 'bardzo', 'jestem']
 };
 
+function proseOnly(text) {
+  return text
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/@[A-Za-z0-9-]+/g, ' ')
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/gi, ' ');
+}
+
 function pickLanguage(texts) {
   if (/^[a-z]{2}(-[a-z]{2})?$/.test(forcedLanguage) && forcedLanguage !== 'auto')
     return forcedLanguage;
-  const text = (texts ?? []).filter(Boolean).join('\n').slice(0, 8000);
+  const text = proseOnly((texts ?? []).filter(Boolean).join('\n').slice(0, 8000));
   if (!text.trim())
     return 'en';
   for (const [pattern, lang] of SCRIPT_TESTS)
     if (pattern.test(text))
       return lang;
-  const words = text.toLowerCase().split(/[^a-zÀ-ſ]+/).filter(Boolean);
+  const words = [...new Set(text.toLowerCase().split(/[^a-zÀ-ſ]+/).filter(Boolean))];
   let best = 'en';
   let bestScore = 0;
   for (const [lang, list] of Object.entries(STOPWORDS)) {
