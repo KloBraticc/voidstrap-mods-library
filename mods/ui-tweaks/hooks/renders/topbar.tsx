@@ -1,96 +1,153 @@
 import type { Engine } from 'voidstrap';
-import { getNavItems } from '../constants';
-import { getSetting, TopbarMode } from '../settings'
+import { getNavItems, type NavItem } from '../constants';
+import { buttonWidth, createHover, labelWidth, navMarker } from '../hover';
+import { getSetting, visibilityKey } from '../settings';
 
-export const applyTopbarMode = ($: Engine, mode: TopbarMode) => {
-  $.ui.undo('ui-tweaks-topbar-margin');
-  $.ui.undo('ui-tweaks-hide-pages-button');
-  $.ui.undo('ui-tweaks-hide-extensions-button');
+const widgetId = 'ui-tweaks-topbar-nav-buttons';
+let items: NavItem[] = [];
 
-  $.ui.rule({
-    id: 'ui-tweaks-topbar-margin',
-    target: { name: 'TopNavPanel' },
-    set: { margin: '8,2,0,0' }
-  });
+export function currentItems(): readonly NavItem[] {
+  return items;
+}
 
-  if (mode === 'dropdown') {
-    // If dropdown mode, just keep everything detached/undone
-    $.ui.detach('ui-tweaks-topbar-nav-buttons');
-    return;
+export function createTopbar($: Engine) {
+  let attached = false;
+  const hiddenNative = new Set<string>();
+
+  function customItems(): NavItem[] {
+    return items.filter(item => (item.page || item.id === 'extensions') && !getSetting($, visibilityKey(item.id)));
   }
 
-  // Otherwise, hide default buttons and attach custom nav buttons
-  $.ui.rule({
-    id: 'ui-tweaks-hide-pages-button',
-    target: { name: 'PagesMenuButton' },
-    set: { hidden: true }
-  });
-  //extension button
-  $.ui.rule({
-    id: 'ui-tweaks-hide-extensions-button',
-    target: { name: 'ExtensionsTitleButton' },
-    set: { hidden: true }
-  });
-  $.ui.attach({
-    id: 'ui-tweaks-topbar-nav-buttons',
-    anchor: 'TopNavPanel',
-    placement: 'end'
-  });
-};
+  const hover = createHover($, customItems);
 
-export const renderTopbar = ($: Engine) => {
-  const { Stack, Box, Canvas, Button, Image, Text } = $.ui.resolve();
-  const mode = getSetting('topbarMode');
-  const navItems = getNavItems($);
-  const compact = mode === 'icons' || (mode === 'labels' && $.window.get().width < 1200);
+  function clear(): void {
+    hover.stop();
+    if (attached) $.ui.detach(widgetId);
+    attached = false;
+    $.ui.undo('ui-tweaks-hide-native-pages');
+    for (const id of hiddenNative) {
+      $.ui.undo('ui-tweaks-hide-native-' + id);
+    }
+    hiddenNative.clear();
+    // Remove rules from earlier releases when reloading the mod.
+    for (const id of [
+      'ui-tweaks-topbar-margin',
+      'ui-tweaks-hide-pages-button',
+      'ui-tweaks-hide-extensions-button',
+      'ui-tweaks-hide-classic-section',
+      'ui-tweaks-hide-classic-items',
+    ]) $.ui.undo(id);
+  }
 
-  return (
-    <Stack
-      direction="row"
-      gap={compact ? 1 : 5}
-      width={compact ? 240 : 700}
-      height={32}
-    >
-      <Box
-        key="nav-separator"
-        width={1}
-        height={18}
-        margin="7,0"
-        background="#1FFFFFFF"
-      />
-      {navItems.filter((item) => !getSetting(`hideTopBarItem_${item.id}` as `hideTopBarItem_${string}`)).map((item) => (
-        <Canvas key={item.id} width={compact ? 32 : item.width} height={32}>
-          <Button
-            key={item.id + '-press'}
-            tooltip={item.label}
-            width={compact ? 32 : item.width}
-            height={32}
-            variant="transparent"
-            onPress={() => $.nav.open(item.page)}
-          />
-          <Image
-            key={item.id + '-icon'}
-            src={item.asset}
-            width={15}
-            height={15}
-            margin="0"
-            verticalAlignment="center"
-            left={8}
-            top={8}
-            hitTestVisible={false}
-          />
-          {!compact && (
-            <Text
-              key={item.id + '-label'}
-              text={item.label}
-              size={13}
-              left={30}
-              top={6}
-              hitTestVisible={false}
-            />
-          )}
-        </Canvas>
-      ))}
-    </Stack>
-  );
-};
+  function apply(): void {
+    items = getNavItems($);
+    hover.start(getSetting($, 'customNavigation'));
+    $.ui.rule({
+      id: 'ui-tweaks-hide-native-pages',
+      target: { name: 'PagesMenuButton' },
+      set: { hidden: true },
+    });
+    for (const item of items) {
+      if (!item.nativeTarget) continue;
+      // Extensions uses the mod's icon. The Linux runtime keeps its native button.
+      const hide = item.id === 'extensions' || getSetting($, visibilityKey(item.id));
+      if (hide && !hiddenNative.has(item.id)) {
+        $.ui.rule({
+          id: 'ui-tweaks-hide-native-' + item.id,
+          target: { name: item.nativeTarget },
+          set: { hidden: true },
+        });
+        hiddenNative.add(item.id);
+      } else if (!hide && hiddenNative.has(item.id)) {
+        $.ui.undo('ui-tweaks-hide-native-' + item.id);
+        hiddenNative.delete(item.id);
+      }
+    }
+    if (!attached) {
+      $.ui.attach({ id: widgetId, anchor: 'ModPagesMenuButton', placement: 'after' });
+      attached = true;
+    }
+  }
+
+  function navigate(item: NavItem): void {
+    if (item.page) {
+      $.nav.open(item.page);
+    } else if (item.nativeTarget) {
+      const result = $.ui.press({ name: item.nativeTarget });
+      if (!result.ok && $.app.platform === 'windows') $.nav.open('Extensions');
+    }
+  }
+
+  function render() {
+    const { Stack, Box, Canvas, Button, Image, Text } = $.ui.resolve();
+    return (
+      <Stack direction="row" gap={0} height={32}>
+        {customItems().length > 0 && (
+          <Box width={1} height={18} margin="7,0,7,0" verticalAlignment="center" background="DividerStrokeColorDefaultBrush" />
+        )}
+        {customItems().map(item => {
+          const progress = hover.progress(item.id);
+          const width = buttonWidth(item, hover.expanded(item.id));
+          return (
+            <Canvas key={item.id} width={width} height={32}>
+              <Button
+                key={item.id + '-press'}
+                tooltip={getSetting($, 'customNavigation') && progress === 0 ? item.label : undefined}
+                width={width}
+                height={32}
+                minWidth={0}
+                padding={0}
+                variant="transparent"
+                onPress={() => navigate(item)}
+              />
+              {item.asset && <Image
+                key={item.id + '-icon'}
+                src={item.asset}
+                width={16}
+                height={16}
+                opacity={0.604}
+                margin={0}
+                left={8}
+                top={8}
+                hitTestVisible={false}
+              />}
+              {progress > 0 && (
+                <Text
+                  key={item.id + '-label'}
+                  text={item.label}
+                  size={13}
+                  bold={true}
+                  wrap={false}
+                  color="TextFillColorPrimaryBrush"
+                  opacity={progress}
+                  width={labelWidth(item, progress)}
+                  height={19}
+                  left={31}
+                  top={6}
+                  margin={0}
+                  hitTestVisible={false}
+                />
+              )}
+              <Text
+                key={item.id + '-bounds'}
+                text={navMarker(item.id)}
+                size={8}
+                color="#00000000"
+                width={width}
+                height={32}
+                left={0}
+                top={0}
+                margin={0}
+                hitTestVisible={false}
+              />
+            </Canvas>
+          );
+        })}
+      </Stack>
+    );
+  }
+
+  return { apply, clear, render, hover };
+}
+
+export { widgetId };

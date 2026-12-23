@@ -1,7 +1,7 @@
 {
   "name": "ui-tweaks",
-  "version": "1.0.5",
-  "description": "Customize the top navigation bar (dropdown, labeled buttons, or icons only).",
+  "version": "1.1.0",
+  "description": "Customize top navigation with hover labels and per-button visibility.",
   "tags": [
     "settings",
     "appearance",
