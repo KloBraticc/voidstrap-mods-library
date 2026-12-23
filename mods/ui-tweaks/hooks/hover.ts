@@ -2,25 +2,44 @@ import type { CursorPosition, Engine, UiNode } from 'voidstrap';
 import type { NavItem } from './constants';
 
 const marker = 'ui-tweaks-nav:';
-// How long the pointer must rest on a button before its label reveals.
-// Kept short so it feels prompt, long enough that a quick flick doesn't flash labels.
-const hoverDelay = 30;
-// One animation tick ~60 fps (was 40 ms / 25 fps, which is what made it look wanky).
-const frameDelay = 16;
-// Total time a label takes to fully open / close. Same overall speed as before,
-// just a smooth curve instead of a few hard jumps.
-const openDuration = 140;
-const closeDuration = 120;
-// A label counts as "revealed" once its progress passes this. Below it the button
-// snaps back to its narrow width so spacing stays correct.
-const revealThreshold = 0.05;
+// Short debounce so brushing past a button doesn't flash its label.
+// Only applies when coming from nowhere; moving between buttons is instant.
+export const hoverDelay = 30;
+// Timer-driven frames. Width, label reveal and opacity all advance together.
+export const frameDelay = 16;
+// Label develop-out / fade-out duration. Smooth, not slow.
+export const openDuration = 140;
+export const closeDuration = 120;
+// Legacy threshold for expanded(). It no longer controls button width: the
+// button is always exactly as wide as its label needs at the current progress.
+export const revealThreshold = 0.05;
 
-export function buttonWidth(item: NavItem, expanded: boolean): number {
-  return expanded ? 32 + item.labelWidth + 9 : 32;
+const collapsedWidth = 32;
+const labelGap = 9;
+
+function clamp01(value: number): number {
+  return value <= 0 ? 0 : value >= 1 ? 1 : value;
 }
 
-export function labelWidth(item: NavItem, progress: number): number {
-  return Math.max(1, (item.labelWidth + 8) * Math.max(0, Math.min(1, progress)));
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - clamp01(t), 3);
+}
+
+/**
+ * Button width for the current animation progress. Both endpoints are the same
+ * as before (32 when closed, 32 + labelWidth + 9 when fully open), but every
+ * value in between is now a real width instead of a binary snap. This is what
+ * makes the pill grow in lockstep with its label, like Voidstrap's native
+ * Extensions / Mod Packs pills.
+ */
+export function buttonWidth(item: Pick<NavItem, 'labelWidth'>, progress: number | boolean): number {
+  const amount = typeof progress === 'boolean' ? (progress ? 1 : 0) : clamp01(progress);
+  return collapsedWidth + (item.labelWidth + labelGap) * amount;
+}
+
+/** Visible width of the label. The Text node itself clips the text as it grows. */
+export function labelWidth(item: Pick<NavItem, 'labelWidth'>, progress: number): number {
+  return (item.labelWidth + 8) * clamp01(progress);
 }
 
 export function navMarker(id: string): string {
@@ -61,151 +80,257 @@ interface Transition {
   duration: number;
 }
 
-// Cubic ease-out: starts slow, accelerates, ends slow. Smooth on both open and close.
-function easeOut(t: number): number {
-  return 1 - Math.pow(1 - t, 3);
+/**
+ * The only layout information we need: where the row starts and how it is
+ * scaled. Button positions and widths are derived from the same progress values
+ * that draw the pill, so hit testing follows the animated layout for free.
+ */
+interface Geometry {
+  x: number;
+  y: number;
+  height: number;
+  scale: number;
 }
 
 export function createHover($: Engine, visibleItems: () => readonly NavItem[]) {
   const values = new Map<string, number>();
   const transitions = new Map<string, Transition>();
-  let bounds: UiNode[] | undefined;
+  let geometry: Geometry | undefined;
   let pending: number | undefined;
+  let pendingId: string | undefined;
   let animation: number | undefined;
-  let measurement: number | undefined;
+  let generation = 0;
   let target: string | undefined;
   let active = false;
   let windowWidth = 0;
+  let windowHeight = 0;
   let inTopbar = false;
+  let pausedAt: number | undefined;
 
-  function measure(): UiNode[] {
-    const ids = new Set(visibleItems().map(item => item.id));
+  function progressOf(id: string): number {
+    return clamp01(values.get(id) ?? 0);
+  }
+
+  /**
+   * Resolve the row's anchor once. The first custom button always sits at the
+   * row's left edge, so its measured position does not depend on which labels
+   * are open at the moment of measurement. Everything after it is predicted
+   * from progress instead of queried again. $.ui.query() is only used here.
+   */
+  function measure(): Geometry | undefined {
+    const items = visibleItems();
+    if (items.length === 0) {
+      geometry = undefined;
+      return undefined;
+    }
+    const ids = new Set(items.map(item => item.id));
     const markers = $.ui.query({ textContains: marker, ancestor: 'TopNavIconsContent' })
       .filter(node => node.visible && node.text?.startsWith(marker) && ids.has(node.text.slice(marker.length)));
     const buttons = $.ui.query({ type: 'Button', ancestor: 'TopNavIconsContent', all: true });
     const found = buttonBounds(markers, buttons);
-    if (found.length) bounds = found;
-    return found;
+    const byId = new Map(found.map(node => [node.text!.slice(marker.length), node]));
+    const first = byId.get(items[0].id);
+    if (byId.size !== items.length || !first || first.x === undefined || first.y === undefined) {
+      geometry = undefined;
+      return undefined;
+    }
+    const height = first.height ?? 32;
+    geometry = {
+      x: first.x,
+      y: first.y,
+      height,
+      scale: height > 0 ? height / 32 : 1,
+    };
+    return geometry;
   }
 
-  function hit(position: CursorPosition): string | undefined {
-    return hitNav(position, bounds ?? measure());
+  function predictedBounds(items: readonly NavItem[], model: Geometry): UiNode[] {
+    const bounds: UiNode[] = [];
+    let x = model.x;
+    for (const item of items) {
+      const width = buttonWidth(item, progressOf(item.id)) * model.scale;
+      bounds.push({
+        type: 'Button',
+        visible: true,
+        panel: false,
+        x,
+        y: model.y,
+        width,
+        height: model.height,
+        text: navMarker(item.id),
+      });
+      x += width;
+    }
+    return bounds;
   }
 
-  function layoutChanged(): void {
-    bounds = undefined;
-    if (measurement !== undefined) $.clock.cancel(measurement);
-    // The widget is rendered asynchronously. Measure the new layout once it has settled.
-    measurement = $.clock.after(100, () => {
-      measurement = undefined;
+  /** Hit test against where buttons are now, not where they were at rest. */
+  function hit(position: Pick<CursorPosition, 'x' | 'y' | 'insideWindow'>): string | undefined {
+    if (!position.insideWindow) return undefined;
+    const model = geometry ?? measure();
+    if (!model) return undefined;
+    return hitNav(position, predictedBounds(visibleItems(), model));
+  }
+
+  function scheduleTick(): void {
+    if (animation !== undefined || transitions.size === 0) return;
+    const ticket = generation;
+    const timer = $.clock.after(frameDelay, () => {
+      if (ticket !== generation || animation !== timer) return;
+      animation = undefined;
       if (!active) return;
-      measure();
-      const position = $.cursor.get();
-      if (position.insideWindow && position.y <= 96) setTarget(hit(position));
+      tick();
     });
+    animation = timer;
   }
 
   function tick(): void {
-    if (animation !== undefined || transitions.size === 0) return;
-    const started = $.clock.now();
-    animation = $.clock.after(frameDelay, () => {
-      animation = undefined;
-      if ($.cursor.get().isDown) {
-        tick();
-        return;
+    if (transitions.size === 0) return;
+    const now = $.clock.now();
+    // Repainting the widget replaces its WPF buttons, which would swallow a
+    // click that is still held down. Freeze the tween, then resume exactly
+    // where it stopped when the button is released (no jump to the end).
+    if ($.cursor.get().isDown) {
+      if (pausedAt === undefined) pausedAt = now;
+      scheduleTick();
+      return;
+    }
+    if (pausedAt !== undefined) {
+      const pausedFor = Math.max(0, now - pausedAt);
+      for (const transition of transitions.values()) transition.started += pausedFor;
+      pausedAt = undefined;
+    }
+    for (const [id, transition] of Array.from(transitions)) {
+      const t = clamp01((now - transition.started) / transition.duration);
+      if (t >= 1) {
+        if (transition.to === 0) values.delete(id);
+        else values.set(id, 1);
+        transitions.delete(id);
+      } else {
+        const eased = easeOutCubic(t);
+        values.set(id, transition.from + (transition.to - transition.from) * eased);
       }
-      const now = $.clock.now();
-      let changed = false;
-      let resized = false;
-      for (const [id, transition] of transitions) {
-        // Never continue opening a label after the pointer has moved elsewhere.
-        if (transition.to === 1 && target !== id) {
-          transitions.delete(id);
-          continue;
-        }
-        const t = Math.min(1, (now - transition.started) / transition.duration);
-        const eased = easeOut(t);
-        const value = transition.from + (transition.to - transition.from) * eased;
-        if (t >= 1) {
-          values.set(id, transition.to);
-          transitions.delete(id);
-          resized = changed = true;
-        } else {
-          values.set(id, value);
-          changed = true;
-        }
-      }
-      if (changed) $.ui.refresh();
-      if (resized) layoutChanged();
-      tick();
-    });
+    }
+    $.ui.refresh();
+    scheduleTick();
   }
 
-  function isExpanded(id: string): boolean {
-    return (values.get(id) ?? 0) > revealThreshold;
+  function expanded(id: string): boolean {
+    return progressOf(id) > revealThreshold;
+  }
+
+  /** True while a pill is fully open or already on its way to being open. */
+  function committedOpen(id: string, current: number): boolean {
+    if (current >= 1) return true;
+    if (current <= 0) return false;
+    const transition = transitions.get(id);
+    return transition === undefined || transition.to === 1;
   }
 
   function animateTo(next: string | undefined): void {
     const items = visibleItems();
-    const nextIndex = items.findIndex(item => item.id === next);
+    const wanted = new Set(items.map(item => item.id));
+    const nextIndex = next === undefined ? -1 : items.findIndex(item => item.id === next);
+    const now = $.clock.now();
     let changed = false;
-    let resized = false;
-    const started = $.clock.now();
+
     for (const [index, item] of items.entries()) {
       const id = item.id;
-      const keep = nextIndex >= 0 && (index === nextIndex || (index < nextIndex && isExpanded(id)));
       const current = values.get(id) ?? 0;
       const existing = transitions.get(id);
-      if (keep && index < nextIndex) {
-        // Already open to the left: make sure it's fully open and no longer animating.
-        if (current !== 1) { values.set(id, 1); changed = true; }
-        if (existing) { transitions.delete(id); resized = true; }
-      } else if (keep && current === 0) {
-        values.set(id, 0.12);
-        transitions.set(id, { from: 0.12, to: 1, started, duration: openDuration });
-        changed = resized = true;
-      } else if (keep && current > 0 && current < 1 && (!existing || existing.to !== 1)) {
-        transitions.set(id, { from: current, to: 1, started, duration: openDuration });
-        changed = true;
-      } else if (!keep && current > 0 && (!existing || existing.to !== 0)) {
-        transitions.set(id, { from: current, to: 0, started, duration: closeDuration });
+      const isTarget = index === nextIndex;
+      // Pills already open to the left of the pointer stay open, like the
+      // native title pills. A pill that is still opening counts as open; one
+      // that has begun closing stays closing until it is hovered directly.
+      const staysOpen = !isTarget && nextIndex >= 0 && index < nextIndex && committedOpen(id, current);
+      if (isTarget || staysOpen) {
+        if (current >= 1) {
+          if (existing) transitions.delete(id);
+        } else if (!existing || existing.to !== 1) {
+          // Start (or reverse) from the value currently on screen. No 0.12
+          // head-start, no threshold snap: the first frame is genuinely tiny.
+          transitions.set(id, { from: current, to: 1, started: now, duration: openDuration });
+        }
+      } else if (current <= 0) {
+        if (existing) transitions.delete(id);
+      } else if (!existing || existing.to !== 0) {
+        transitions.set(id, { from: current, to: 0, started: now, duration: closeDuration });
+      }
+    }
+
+    // Items that disappeared (hidden in settings, platform change, ...) must
+    // not keep animation state alive or resurrect a stale width later.
+    for (const id of Array.from(transitions.keys())) {
+      if (!wanted.has(id)) transitions.delete(id);
+    }
+    for (const id of Array.from(values.keys())) {
+      if (!wanted.has(id)) {
+        values.delete(id);
         changed = true;
       }
     }
+
     if (changed) $.ui.refresh();
-    if (resized) layoutChanged();
-    tick();
+    scheduleTick();
   }
 
   function setTarget(next: string | undefined): void {
-    if (target === next) return;
-    target = next;
-    if (pending !== undefined) $.clock.cancel(pending);
-    pending = undefined;
-    if (!next) {
-      animateTo(undefined);
+    // A pending dwell belongs to the position it was requested for. Moving
+    // anywhere else restarts it, so a fast brush through the bar never flashes
+    // the intermediate button's label.
+    if (pending !== undefined) {
+      if (next === pendingId) return;
+      $.clock.cancel(pending);
+      pending = undefined;
+      pendingId = undefined;
+    } else if (next === target) {
       return;
     }
-    pending = $.clock.after(hoverDelay, () => {
-      pending = undefined;
-      if (!active) return;
-      // Recheck the live pointer and actual rendered bounds before opening.
-      const actual = hitNav($.cursor.get(), measure());
-      if (actual !== target) setTarget(actual);
-      else animateTo(actual);
-    });
+
+    if (next === undefined) {
+      if (target !== undefined) {
+        target = undefined;
+        animateTo(undefined);
+      }
+      return;
+    }
+
+    if (target === undefined) {
+      const ticket = generation;
+      pendingId = next;
+      pending = $.clock.after(hoverDelay, () => {
+        if (!active || ticket !== generation) return;
+        pending = undefined;
+        pendingId = undefined;
+        // Re-hit at commit time: other pills may have finished closing (or
+        // opened) while we waited, shifting the row under a stationary cursor.
+        const actual = hit($.cursor.get());
+        if (actual === undefined) return;
+        target = actual;
+        animateTo(actual);
+      });
+      return;
+    }
+
+    // Nothing is pending and a pill is already being tracked: switch at once.
+    target = next;
+    animateTo(next);
   }
 
   function stop(): void {
     active = false;
-    for (const timer of [pending, animation, measurement]) {
+    generation++;
+    for (const timer of [pending, animation]) {
       if (timer !== undefined) $.clock.cancel(timer);
     }
-    pending = animation = measurement = undefined;
+    pending = animation = undefined;
+    pendingId = undefined;
     target = undefined;
-    bounds = undefined;
+    geometry = undefined;
     windowWidth = 0;
+    windowHeight = 0;
     inTopbar = false;
+    pausedAt = undefined;
     values.clear();
     transitions.clear();
   }
@@ -214,32 +339,32 @@ export function createHover($: Engine, visibleItems: () => readonly NavItem[]) {
     start(enabled: boolean) { stop(); active = enabled; },
     stop,
     invalidate() {
-      bounds = undefined;
+      geometry = undefined;
       if (active) setTarget(undefined);
     },
-    expanded(id: string) { return isExpanded(id); },
-    progress(id: string) { return values.get(id) ?? 0; },
+    expanded,
+    progress(id: string) { return progressOf(id); },
     move(position: CursorPosition) {
       if (!active) return;
-      if (position.windowWidth !== windowWidth) {
+      if (position.windowWidth !== windowWidth || position.windowHeight !== windowHeight) {
         windowWidth = position.windowWidth;
-        bounds = undefined;
+        windowHeight = position.windowHeight;
+        geometry = undefined;
       }
       const insideTopbar = position.insideWindow && position.y >= 0 && position.y <= 96;
       if (!insideTopbar) {
-        if (inTopbar) { bounds = undefined; setTarget(undefined); }
+        if (inTopbar) setTarget(undefined);
         inTopbar = false;
         return;
       }
-      if (!inTopbar) bounds = undefined;
+      // Re-anchor after re-entering the top bar, on resize, and after invalidate().
+      if (!inTopbar) geometry = undefined;
       inTopbar = true;
-      if (measurement !== undefined) return;
       setTarget(hit(position));
     },
     leave() {
       if (!active) return;
       inTopbar = false;
-      bounds = undefined;
       setTarget(undefined);
     },
   };
