@@ -43,7 +43,7 @@ Every mod here is:
 
 When the author publishes a new version, the button changes to **Update**. If the maintainer takes a mod down, Voidstrap tells you and turns it off.
 
-Mods run inside Voidstrap's sandbox. They cannot read your files, your Roblox login, or anything outside the Voidstrap mod API, and they can only reach the websites listed in their manifest.
+Mods run inside Voidstrap's sandbox. They cannot read your Roblox login or anything outside the Voidstrap mod API, and they can only reach the websites listed in their manifest. Mods marked **Powerful mod** can do more, see [Extra power](#extra-power-native-files-web-and-clipboard).
 
 ## Publishing a mod
 
@@ -127,9 +127,19 @@ How it stays safe:
 
 Comment `retry` on your pull request to run failed checks and the review again with the latest rules. Only the author and the maintainer can do this.
 
-### Extra power: native, files and web
+### Extra power: native, files, web and clipboard
 
 `native`, `files`, `web` and `clipboard` under `permissions` are for mods that need more than the normal API. They are labelled `powerful-mod` and get two AI security reviews, which only advise. The maintainer reads and merges every version of a Powerful mod, the bot can never merge one. Voidstrap shows a Powerful mod badge and a warning that unlocks after 3 seconds, and users approve the exact version again whenever it changes. `native` and `clipboard` cannot be combined with `web` or `network` hosts, and none can be combined with `roblox-account`. `roblox-account` only works with hosts on `allowed-hosts.json`. Source may not contain login or password wording, `eval`, `Function`, `atob`, `fromCharCode` or escaped characters.
+
+`web` opens a page from the hosts in `network`, in its own window or docked inside the Voidstrap window:
+
+```js
+const r = $.web.open({ url: 'https://example.com/', title: 'Example', dock: 'right', width: 340 });
+$.web.close();
+```
+
+Docking and `$.web.close` need a Voidstrap version whose `$.web` has `close`. Check `typeof $.web.close === 'function'` first, older versions ignore `dock` and open a window.
+
 - Code that mentions `ROBLOSECURITY`, cookies or `document.cookie` is refused outright.
 
 ## Rules
@@ -212,7 +222,7 @@ Layers, from submission to your computer:
    - checks each file's size and SHA 256 against the index and refuses the whole install on any mismatch
    - writes files only inside the mod's own folder
    - refuses an update when the mod's owner id changed
-7. **Sandbox and consent.** Installed mods still need your **Turn on this mod?** approval. They run in Voidstrap's sandbox: no file system, no processes, no Roblox login data, and network access only to the hosts in their manifest.
+7. **Sandbox and consent.** Installed mods still need your **Turn on this mod?** approval. They run in Voidstrap's sandbox: no processes, no Roblox login data, and network access only to the hosts in their manifest. File storage, web pages, the clipboard and native UI need a Powerful mod permission that you approve for each version.
 8. **Publishing token.** The GitHub sign in token:
    - is limited to `public_repo`
    - is stored encrypted for your Windows account (or with owner only permissions on Linux)

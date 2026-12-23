@@ -9,7 +9,7 @@
 ## What happens next
 
 1. The mod is removed from `main` as soon as the report is confirmed. The index updates within minutes and Voidstrap stops offering it.
-2. Users who already installed it can turn it off or delete it on the Voidstrap mods page. Voidstrap mods run in a sandbox without file system or Roblox login access, which limits the damage a bad mod can do.
+2. Users who already installed it can turn it off or delete it on the Voidstrap mods page. Voidstrap mods run in a sandbox without Roblox login access, and anything beyond the normal API needs a permission the user approves, which limits the damage a bad mod can do.
 3. The author may be blocked from the repository.
 
 ## Reporting a problem with the checks themselves
