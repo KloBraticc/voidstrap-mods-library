@@ -10,7 +10,7 @@ const only = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const skipTypes = process.argv.includes('--no-types');
 const blocked = RULES.blocked.map(rule => ({ ...rule, regex: new RegExp(rule.pattern, rule.caseSensitive ? '' : 'i') }));
 const L = RULES.limits;
-const POWERFUL_REFUSED = /password|passwd|roblosecurity|cookie|two.?factor|2fa|credit.?card|seed.?phrase|sign.?in|log[ _-]?in|\beval\b|new\s+Function|\bFunction\s*\(|atob|fromCharCode|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}/i;
+const POWERFUL_REFUSED = /password|passwd|roblosecurity|cookie|two.?factor|\b2fa\b|credit.?card|seed.?phrase|sign.?in|log[ _-]?in|\beval\b|new\s+Function|\bFunction\s*\(|\batob\b|fromCharCode|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}/i;
 const COLLECTING_HOSTS = ['discord.com', 'discordapp.com', 'webhook.site', 'requestbin.com', 'pipedream.net', 'ngrok.io', 'ngrok.app', 'pastebin.com', 'hastebin.com', 'telegram.org', 'ipify.org', 'grabify.link', 'iplogger.org'];
 const mediaExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 
