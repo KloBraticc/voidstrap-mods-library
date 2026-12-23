@@ -74,7 +74,10 @@ export function createTopbar($: Engine) {
       $.nav.open(item.page);
     } else if (item.nativeTarget) {
       const result = $.ui.press({ name: item.nativeTarget });
-      if (!result.ok && $.app.platform === 'windows') $.nav.open('Extensions');
+      if (!result.ok) {
+        $.log(`ui-tweaks: failed to press native button "${item.nativeTarget}"`);
+        if ($.app.platform === 'windows') $.nav.open('Extensions');
+      }
     }
   }
 
@@ -87,7 +90,9 @@ export function createTopbar($: Engine) {
         )}
         {customItems().map(item => {
           const progress = hover.progress(item.id);
-          const width = buttonWidth(item, hover.expanded(item.id));
+          // One progress value drives the pill, the clipped label and its fade.
+          // Nothing here is binary any more: the button grows with its label.
+          const width = buttonWidth(item, progress);
           return (
             <Canvas key={item.id} width={width} height={32}>
               <Button
