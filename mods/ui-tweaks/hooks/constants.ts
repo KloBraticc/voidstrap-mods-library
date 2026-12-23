@@ -1,29 +1,36 @@
 import type { Engine } from 'voidstrap';
 
+export type Platform = Engine['app']['platform'];
+
 export interface NavItem {
-  readonly id: string;
-  readonly label: string;
-  readonly asset: string;
-  readonly page: string;
-  readonly width: number;
-  readonly excludePlatforms?: ('windows' | 'linux' | 'macos')[];
+  id: string;
+  label: string;
+  asset?: string;
+  labelWidth: number;
+  page?: string;
+  nativeTarget?: string;
+  platforms?: readonly Platform[];
 }
 
-export const getNavItems = ($: Engine) => {
-  const currentPlatform = $.app.platform;
-  // Sidebar item widths match the corresponding label + icon text at the
-  // default font size. If you add items or rename labels, measure the new
-  // label and update width to avoid text truncation or button overlap.
-  const items: NavItem[] = [
-    { id: 'home', label: 'Home', asset: 'assets/home-icon.png', page: 'HomePage', width: 80 },
-    { id: 'library', label: 'Library', asset: 'assets/library-icon.png', page: 'LibraryPage', width: 85 },
-    { id: 'servers', label: 'Private Servers', asset: 'assets/private-servers-icon.png', page: 'PrivateServersPage', width: 130 },
-    { id: 'mods', label: 'Voidstrap Mods', asset: 'assets/voidstrap-mods-icon.png', page: 'VoidstrapModsPage', width: 135 },
-    { id: 'manager', label: 'Manager', asset: 'assets/manager-icon.png', page: 'DownloadsPage', width: 90, excludePlatforms: ['macos'] },
-    { id: 'extensions', label: 'Extensions', asset: 'assets/extensions-icon.png', page: 'ExtensionPage', width: 110, excludePlatforms: ['macos']},
+const items: readonly NavItem[] = [
+  { id: 'home', label: 'Home', asset: 'assets/home-icon.png', labelWidth: 35, page: 'HomePage' },
+  { id: 'library', label: 'Library', asset: 'assets/library-icon.png', labelWidth: 40, page: 'LibraryPage' },
+  { id: 'servers', label: 'Private Servers', asset: 'assets/private-servers-icon.png', labelWidth: 88, page: 'PrivateServersPage' },
+  { id: 'mods', label: 'Voidstrap Mods', asset: 'assets/voidstrap-mods-icon.png', labelWidth: 93, page: 'VoidstrapModsPage' },
+  { id: 'manager', label: 'Manager', asset: 'assets/manager-icon.png', labelWidth: 50, page: 'DownloadsPage', platforms: ['windows'] },
+  { id: 'extensions', label: 'Extensions', asset: 'assets/extensions-icon.png', labelWidth: 60, nativeTarget: 'ExtensionsTitleButton', platforms: ['windows', 'linux'] },
+  { id: 'runtime', label: 'Linux runtime', labelWidth: 80, nativeTarget: 'LinuxRuntimeTitleButton', platforms: ['linux'] },
+];
 
-  ] as const;
+export function availableItems(platform: Platform, hasLinuxRuntime: boolean): NavItem[] {
+  return items.filter(item =>
+    (!item.platforms || item.platforms.includes(platform)) &&
+    (item.id !== 'runtime' || hasLinuxRuntime)
+  );
+}
 
-  // Automatically drops any item whose excludePlatforms list includes the current platform
-  return items.filter(item => !item.excludePlatforms?.includes(currentPlatform));
-};
+export function getNavItems($: Engine): NavItem[] {
+  const platform = $.app.platform;
+  const hasLinuxRuntime = platform === 'linux' && $.ui.query({ name: 'LinuxRuntimeTitleButton' }).length > 0;
+  return availableItems(platform, hasLinuxRuntime);
+}

@@ -1,36 +1,35 @@
 import type { Register } from 'voidstrap';
-import { applyTopbarMode, renderTopbar } from './renders/topbar';
+import { createTopbar, widgetId } from './renders/topbar';
 import { renderSettingsPage } from './renders/settings';
-import { getSetting } from './settings';
-import { applyMiscsSettings} from './misc';
+import { migrateSettings } from './settings';
 
-const DEFAULT_TOPBAR_MODE = 'icons' as const;
+export const register: Register = on => {
+  let topbar: ReturnType<typeof createTopbar> | undefined;
 
-export const register: Register = (on) => {
-  on('session.start', ($, e, next) => {
-
-    $.modpages.add({
-      id: 'ui-change-settings',
-      title: 'UI Tweaks',
-      icon: 'Settings24',
-    });
-
-    applyMiscsSettings($);
-    applyTopbarMode($, getSetting('topbarMode') ?? DEFAULT_TOPBAR_MODE);
-    return next(e);
+  on('session.start', ($, event, next) => {
+    migrateSettings($);
+    topbar = createTopbar($);
+    $.modpages.add({ id: 'ui-change-settings', title: 'UI Tweaks', icon: 'Settings24' });
+    topbar.apply();
+    return next(event);
   });
 
-  on('session.end', ($, e, next) => {
+  on('session.end', ($, event, next) => {
+    topbar?.clear();
     $.modpages.remove('ui-change-settings');
-    return next(e);
+    topbar = undefined;
+    return next(event);
   });
 
-
-  on('ui.render', { component: 'Widget', requestId: 'ui-tweaks-topbar-nav-buttons' }, ($) => {
-    return renderTopbar($);
+  on('cursor.move', (_, position) => { topbar?.hover.move(position); });
+  on('cursor.leave', () => { topbar?.hover.leave(); });
+  on('page.navigate', (_, event, next) => {
+    topbar?.hover.invalidate();
+    return next(event);
   });
 
-  on('ui.render', { component: 'Page', requestId: 'ui-change-settings' }, ($) => {
-    return renderSettingsPage($);
-  });
+  on('ui.render', { component: 'Widget', requestId: widgetId }, () => topbar?.render() ?? null);
+  on('ui.render', { component: 'Page', requestId: 'ui-change-settings' }, $ =>
+    renderSettingsPage($, () => topbar?.apply())
+  );
 };

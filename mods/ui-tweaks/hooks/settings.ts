@@ -1,44 +1,43 @@
-import { Atom, Json } from 'voidstrap';
+import type { Atom, Engine } from 'voidstrap';
 
-export type TopbarMode = 'dropdown' | 'labels' | 'icons';
+type SettingKey = 'customNavigation' | `hideTopBarItem_${string}`;
+const atoms = new Map<SettingKey, Atom<boolean>>();
+const prefix = 'ui-tweaks.settings.';
 
-interface SettingsRegistry {
-  topbarMode: TopbarMode;
-  classicmanager: boolean;
-  [key: `hideTopBarItem_${string}`]: boolean;
+export function initialNavigation(value: unknown, legacyMode: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  return legacyMode !== 'dropdown';
 }
 
-// Unified cache for all atoms (static + dynamic)
-const atomCache = new Map<string, Atom<any>>();
-
-function getDefaultValue(key: string): any {
-  if (key === 'topbarMode') return 'icons';
-  if (key === 'classicmanager') return false;
-  if (key.startsWith('hideTopBarItem_')) return false;
-  return false;
-}
-
-function getOrCreateAtom<K extends keyof SettingsRegistry>(key: K): Atom<SettingsRegistry[K]> {
-  const stringKey = key as string;
-  if (!atomCache.has(stringKey)) {
-    const defaultVal = getDefaultValue(stringKey);
-    const stored = $.store.get(`ui-tweaks.settings.${stringKey}`);
-    atomCache.set(stringKey, atom(`ui-tweaks.settings.${stringKey}`, stored ?? defaultVal));
+export function migrateSettings($: Engine): void {
+  const key = prefix + 'customNavigation';
+  const current = $.store.get(key);
+  if (typeof current !== 'boolean') {
+    $.store.set(key, initialNavigation(current, $.store.get(prefix + 'topbarMode')));
   }
-  return atomCache.get(stringKey)!;
 }
 
-const settingsAtoms: { [K in keyof SettingsRegistry]: Atom<SettingsRegistry[K]> } = {
-  topbarMode: atom<TopbarMode>('ui-tweaks.settings.topbarMode', ($.store.get('ui-tweaks.settings.topbarMode') as TopbarMode) ?? 'icons'),
-  classicmanager: atom<boolean>('ui-tweaks.settings.classicmanager', ($.store.get('ui-tweaks.settings.classicmanager') as boolean) ?? false),
-};
-
-export function getSetting<K extends keyof SettingsRegistry>(key: K): SettingsRegistry[K] {
-  return read($, getOrCreateAtom(key));
+function settingAtom($: Engine, key: SettingKey): Atom<boolean> {
+  let value = atoms.get(key);
+  if (!value) {
+    const stored = $.store.get(prefix + key);
+    value = atom(prefix + key, typeof stored === 'boolean' ? stored : key === 'customNavigation');
+    atoms.set(key, value);
+  }
+  return value;
 }
 
-export function setSetting<K extends keyof SettingsRegistry>(key: K, value: SettingsRegistry[K]): void {
-  const atomInstance = getOrCreateAtom(key);
-  update($, atomInstance, () => value);
-  $.store.set(atomInstance.ref, value as Json);
+export function getSetting($: Engine, key: SettingKey): boolean {
+  return read($, settingAtom($, key));
+}
+
+export function setSetting($: Engine, key: SettingKey, value: boolean): void {
+  const current = settingAtom($, key);
+  if (read($, current) === value) return;
+  update($, current, () => value);
+  $.store.set(prefix + key, value);
+}
+
+export function visibilityKey(id: string): `hideTopBarItem_${string}` {
+  return `hideTopBarItem_${id}`;
 }
